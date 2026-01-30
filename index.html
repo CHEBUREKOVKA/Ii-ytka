@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title id="t-game-title">УТИНАЯ ОХОТА РЕТРО</title>
+    <style>
+        @import url('https://fonts.googleapis.com');
+        body { background: #1a1a1a; margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: 'Press+Start+2P', cursive; color: #fff; overflow: hidden; user-select: none; }
+        #game-box { position: relative; width: 100%; max-width: 800px; height: 600px; border: 10px solid #000; }
+        canvas { image-rendering: pixelated; width: 100%; height: 100%; cursor: crosshair; }
+        .overlay { position: absolute; inset: 0; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 20; text-align: center; }
+        button { background: #5d3a1a; color: white; border: 4px solid #fff; padding: 12px; margin: 5px; font-family: 'Press+Start+2P'; cursor: pointer; font-size: 10px; }
+        button:hover { background: #22b14c; }
+        .hud { position: absolute; bottom: 0; width: 100%; height: 60px; background: #000; display: flex; justify-content: space-around; align-items: center; font-size: 10px; border-top: 4px solid #fff; z-index: 15; }
+        .hud-btn { background: #00f; padding: 10px; font-size: 10px; cursor: pointer; }
+        .hud-btn:disabled { background: #555; cursor: default; }
+        #high-score-display { position: absolute; top: 10px; right: 10px; font-size: 10px; color: #aaa; z-index: 15; }
+        #weapon-display { position: absolute; top: 10px; left: 10px; font-size: 10px; color: #fff; z-index: 15; }
+    </style>
+</head>
+<body>
+
+<div id="game-box">
+    <div id="high-score-display"><span id="t-high-score">РЕКОРД</span>: $<span id="high-score-value">0</span></div>
+    <div id="weapon-display"><span id="t-weapon">ОРУЖИЕ</span>: <span id="current-weapon">ПИСТОЛЕТ</span></div>
+    
+    <!-- ГЛАВНОЕ МЕНЮ -->
+    <div id="menu" class="overlay">
+        <h1 id="t-title" style="color: #ff0; margin-bottom: 30px;">УТИНАЯ ОХОТА</h1>
+        
+        <div style="margin-bottom: 20px;">
+            <p id="t-lang"></p>
+            <button onclick="setLang('ru')">RU</button>
+            <button onclick="setLang('en')">EN</button>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+            <p id="t-diff"></p>
+            <button id="t-diff-easy" onclick="setDiff(1)"></button>
+            <button id="t-diff-medium" onclick="setDiff(2)"></button>
+            <button id="t-diff-hard" onclick="setDiff(4)"></button>
+        </div>
+        
+        <button id="t-start" onclick="startGame()" style="background: #a50; font-size: 16px;"></button>
+    </div>
+
+    <!-- МАГАЗИН -->
+    <div id="shop" class="overlay" style="display:none;">
+        <h2 id="t-shop-title" style="color: #0ff;"></h2>
+        <p><span id="t-balance"></span>: $<span id="m-count">0</span></p>
+        <button onclick="buy('ammo')" id="t-buy-ammo"></button>
+        <button onclick="buy('aim')" id="t-buy-aim"></button>
+        <button onclick="buy('slowMo')" id="t-buy-slowmo"></button>
+        <button onclick="buy('shotgun')" id="t-buy-shotgun"></button>
+        <button onclick="closeShop()" id="t-back" style="background: #22b14c;"></button>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <div class="hud">
+        <div><span id="t-ammo-ui"></span>: <span id="ammo">3</span></div>
+        <div>$<span id="score">0</span></div>
+        <div>LVL: <span id="lvl">1</span></div>
+        <button onclick="activateSlowMo()" id="slow-mo-btn" class="hud-btn" disabled>Slo-Mo (<span id="slow-mo-count">0</span>)</button>
+        <button onclick="openShop()" id="t-shop-btn"></button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+let score = 0, ammo = 3, maxAmmo = 3, level = 1, state = 'menu', diff = 1, lang = 'ru', highScore = localStorage.getItem('duckHuntHighScore') || 0;
+let ducks = [], targets = [], powerUps = [], particles = [], currentWeapon = 'pistol';
+let precision = 45, slowMoCount = 0, isSlowMoActive = false, isShieldActive = false, DUCK_LIMIT = 15;
+let dayCycle = 0; 
+let dog = { type: 'laugh', showTimer: 0 };
+
+
+const i18n = {
+    ru: { 
+        gameTitle: "УТИНАЯ ОХОТА РЕТРО", title: "УТИНАЯ ОХОТА", lang: "ЯЗЫК / LANGUAGE", diff: "СЛОЖНОСТЬ", 
+        start: "ИГРАТЬ!", shop: "МАГАЗИН", balance: "БАЛАНС", back: "НАЗАД", ammo: "ПУЛИ", shopBtn: "МАГАЗИН",
+        buyAmmo: "+3 ПАТРОНА (1000$)", buyAim: "ЧЕТКОСТЬ +20% (2000$)", buySlowMo: "ЗАМЕДЛЕНИЕ (1000$)",
+        buyShotgun: "ДРОБОВИК (5000$)", diffEasy: "НОВИЧОК", diffMedium: "ОХОТНИК", diffHard: "ПРОФИ", 
+        highScore: "РЕКОРД", bonusRound: "БОНУСНЫЙ РАУНД", weapon: "ОРУЖИЕ", pistol: "ПИСТОЛЕТ", shotgun: "ДРОБОВИК"
+    },
+    en: { 
+        gameTitle: "DUCK HUNT RETRO", title: "DUCK HUNT", lang: "LANGUAGE / ЯЗЫК", diff: "DIFFICULTY", 
+        start: "START GAME", shop: "SHOP", balance: "BALANCE", back: "BACK", ammo: "AMMO", shopBtn: "SHOP",
+        buyAmmo: "+3 AMMO (1000$)", buyAim: "AIM +20% (2000$)", buySlowMo: "SLOW MO (1000$)",
+        buyShotgun: "SHOTGUN (5000$)", diffEasy: "NOVICE", diffMedium: "HUNTER", diffHard: "PRO", 
+        highScore: "HIGH SCORE", bonusRound: "BONUS ROUND", weapon: "WEAPON", pistol: "PISTOL", shotgun: "SHOTGUN"
+    }
+};
+
+function setLang(l) { lang = l; updateStrings(); }
+
+function updateStrings() {
+    const t = i18n[lang];
+    document.getElementById('t-game-title').innerText = t.gameTitle;
+    document.getElementById('t-title').innerText = t.title;
+    document.getElementById('t-lang').innerText = t.lang;
+    document.getElementById('t-diff').innerText = t.diff;
+    document.getElementById('t-start').innerText = t.start;
+    document.getElementById('t-shop-title').innerText = t.shop;
+    document.getElementById('t-balance').innerText = t.balance;
+    document.getElementById('t-back').innerText = t.back;
+    document.getElementById('t-ammo-ui').innerText = t.ammo;
+    document.getElementById('t-shop-btn').innerText = t.shopBtn;
+    document.getElementById('t-buy-ammo').innerText = t.buyAmmo;
+    document.getElementById('t-buy-aim').innerText = t.buyAim;
+    document.getElementById('t-buy-slowmo').innerText = t.buySlowMo;
+    document.getElementById('t-buy-shotgun').innerText = t.buyShotgun;
+    document.getElementById('t-diff-easy').innerText = t.diffEasy;
+    document.getElementById('t-diff-medium').innerText = t.diffMedium;
+    document.getElementById('t-diff-hard').innerText = t.diffHard;
+    document.getElementById('t-high-score').innerText = t.highScore;
+    document.getElementById('t-weapon').innerText = t.weapon;
+    document.getElementById('current-weapon').innerText = currentWeapon === 'pistol' ? t.pistol : t.shotgun;
+    updateUI(); 
+}
+
+function setDiff(d) { diff = d; }
+
+function playSnd(f, t, type='square') {
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + t);
+}
+
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y; this.color = color;
+        this.size = Math.random() * 4 + 1;
+        this.speedX = Math.random() * 8 - 4;
+        this.speedY = Math.random() * 8 - 4;
+        this.life = 100;
+    }
+    update() { this.x += this.speedX; this.y += this.speedY; this.life--; }
+    draw() {
+        ctx.globalAlpha = this.life / 100;
+        ctx.fillStyle = this.color;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+        ctx.globalAlpha = 1;
+    }
+}
+
+class PowerUp {
+    constructor(x, y, type) { this.x = x; this.y = y; this.type = type; this.size = 20; this.speedY = 2; }
+    update() { this.y += this.speedY; }
+    draw() {
+        ctx.fillStyle = this.type === 'bomb' ? '#f00' : (this.type === 'shield' ? '#0ff' : '#ff0');
+        ctx.fillRect(this.x, this.y, this.size, this.size);
+    }
+}
+
+class Duck {
+    constructor() { this.init(); }
+    init() {
+        this.x = Math.random() * 600 + 100; this.y = 450;
+        this.speedX = (Math.random() - 0.5) * (4 + level) * diff;
+        this.speedY = -(2 + level/2) * diff;
+        this.dead = false; this.frame = 0;
+    }
+    update() {
+        const speedMultiplier = (isSlowMoActive || isShieldActive) ? 0.3 : 1;
+        if(this.dead) { this.y += 10 * speedMultiplier; if(this.y > 460) this.init(); }
+        else {
+            this.x += this.speedX * speedMultiplier; this.y += this.speedY * speedMultiplier;
+            if(this.x < 50 || this.x > 750) this.speedX *= -1;
+            if(this.y < -50) { playSnd(100, 0.4); triggerDog('laugh'); this.init(); }
+        }
+        this.frame++;
+    }
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        if(this.speedX < 0) ctx.scale(-1, 1);
+        ctx.fillStyle = this.dead ? '#f00' : '#5d3a1a';
+        ctx.fillRect(-25, -20, 50, 30); 
+        ctx.fillStyle = '#00ff00'; ctx.fillRect(15, -35, 25, 25); 
+        ctx.fillStyle = '#fff'; ctx.fillRect(-15, (this.frame%10 < 5 ? -15 : 0), 30, 10); 
+        ctx.restore();
+    }
+}
+
+class Target {
+    constructor(x, y) { this.x = x; this.y = y; this.dead = false; this.size = 30; }
+    draw() {
+        if (this.dead) return;
+        ctx.fillStyle = '#aaa'; ctx.fillRect(this.x, this.y, this.size, this.size);
+        ctx.fillStyle = '#000'; ctx.fillRect(this.x + 5, this.y + 5, this.size - 10, this.size - 10);
+    }
+}
+
+
+function startGame() {
+    // Убеждаемся, что все скрыто перед началом игры
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('shop').style.display = 'none';
+    state = 'play';
+    level = 1;
+    score = 0;
+    ducks = [new Duck()];
+    // Запускаем игровой цикл только один раз
+    if (!window.gameLoopStarted) {
+        window.gameLoopStarted = true;
+        loop(); 
+    }
+}
+
+function startBonusRound() {
+    state = 'bonus';
+    targets = [];
+    ammo = 10;
+    for (let i = 0; i < 5; i++) {
+        targets.push(new Target(Math.random() * 700 + 50, Math.random() * 300 + 100));
+    }
+    setTimeout(endBonusRound, 15000);
+}
+
+function endBonusRound() {
+    state = 'play';
+    score += targets.filter(t => t.dead).length * 50; 
+    ammo = maxAmmo;
+    updateUI();
+}
+
+function triggerDog(t) {
+    dog.type = t;
+    dog.showTimer = 120;
+    ammo = maxAmmo;
+    updateUI();
+}
+
+function activateSlowMo() {
+    if (slowMoCount === 0 || isSlowMoActive) return;
+    slowMoCount--;
+    isSlowMoActive = true;
+    setTimeout(() => isSlowMoActive = false, 5000);
+    updateUI();
+}
+
+function fireWeapon(mx, my) {
+    if (currentWeapon === 'pistol') {
+        processHit(mx, my, precision);
+    } else if (currentWeapon === 'shotgun') {
+        for (let i = 0; i < 5; i++) {
+            const spreadX = mx + (Math.random() * 100 - 50);
+            const spreadY = my + (Math.random() * 100 - 50);
+            processHit(spreadX, spreadY, precision * 0.7);
+        }
+    }
+}
+
+function processHit(x, y, effectivePrecision) {
+    let hit = false;
+    ducks.forEach(d => {
+        if(!d.dead && Math.abs(x - d.x) < effectivePrecision && Math.abs(y - d.y) < effectivePrecision) {
+            d.dead = true; hit = true; score += 3 * level;
+            for (let i = 0; i < 200; i++) particles.push(new Particle(d.x, d.y, 'red'));
+            if (Math.random() < 0.15) { 
+                const types = ['bomb', 'shield', 'heart'];
+                powerUps.push(new PowerUp(d.x, d.y, types[Math.floor(Math.random() * types.length)]));
+            }
+        }
+    });
+
+    if (hit) {
+         if(ducks.every(u => u.dead)) { 
+            level++; 
+            if (level % 5 === 0) {
+                startBonusRound();
+            } else if (ducks.length < DUCK_LIMIT) {
+                setTimeout(() => ducks.push(new Duck()), 1000); 
+            }
+        }
+    }
+}
+
+canvas.addEventListener('mousedown', (e) => {
+    if (state !== 'play' && state !== 'bonus') return; // Только в игровых состояниях
+    if(ammo <= 0) return;
+    
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+
+    if (state === 'play') {
+        ammo--; playSnd(200, 0.1, 'sawtooth');
+        for (let i = 0; i < 50; i++) particles.push(new Particle(mx, my, 'white'));
+        fireWeapon(mx, my); 
+
+        if(ammo === 0) triggerDog('laugh');
+        updateUI();
+    } else if (state === 'bonus') {
+        ammo--;
+        playSnd(200, 0.1, 'sawtooth');
+        targets.forEach(targ => {
+            if(!targ.dead && Math.abs(mx - targ.x) < targ.size/2 && Math.abs(my - targ.y) < targ.size/2) {
+                targ.dead = true;
+            }
+        });
+        if (ammo === 0) endBonusRound();
+    }
+    
+    // Обработка клика по power-up'у
+    powerUps.forEach((p, index) => {
+        if (Math.abs(mx - p.x) < p.size/2 && Math.abs(my - p.y) < p.size/2) {
+            activatePowerUp(p.type);
+            powerUps.splice(index, 1);
+        }
+    });
+});
+
+function buy(i) {
+    if(i === 'ammo' && score >= 1000) { score -= 1000; maxAmmo += 3; }
+    if(i === 'aim' && score >= 2000) { score -= 2000; precision += 20; }
+    if(i === 'slowMo' && score >= 1000) { score -= 1000; slowMoCount += 1; }
+    if(i === 'shotgun' && score >= 5000 && currentWeapon !== 'shotgun') { score -= 5000; currentWeapon = 'shotgun'; }
+    document.getElementById('m-count').innerText = score;
+    updateStrings(); // Обновляем строку оружия
+    updateUI();
+}
+
+function openShop() { 
+    document.getElementById('shop').style.display = 'flex'; 
+    state = 'shop'; 
+    document.getElementById('m-count').innerText = score; 
+    updateUI(); 
+}
+function closeShop() { 
+    document.getElementById('shop').style.display = 'none'; 
+    state = 'play'; 
+    updateUI(); 
+}
+
+function drawDog() {
+    if(dog.showTimer <= 0) return;
+    dog.showTimer--;
+
+    const dogX = 650;
+    const dogY = 480; 
+    
+    ctx.save();
+    ctx.translate(dogX, dogY);
+    ctx.globalAlpha = dog.showTimer > 100 ? 1 : dog.showTimer / 100;
+    
+    ctx.fillStyle = '#8b4513'; ctx.fillRect(0, 0, 80, 100);
+    ctx.fillStyle = '#fff'; ctx.fillRect(20, 30, 40, 40);
+    ctx.fillStyle = '#000'; ctx.fillRect(25, 20, 8, 8); ctx.fillRect(47, 20, 8, 8);
+    
+    if(dog.type === 'laugh') {
+        ctx.fillStyle = 'pink'; 
+        ctx.fillRect(30 + (dog.showTimer % 10 > 5 ? 2 : 0), 60, 20, 20); 
+        ctx.fillStyle = 'blue';
+        if(dog.showTimer % 20 < 10) ctx.fillRect(30, 60, 4, 10);
+        if(dog.showTimer % 15 < 7) ctx.fillRect(45, 60, 4, 8);
+
+        ctx.fillStyle = '#8b4513';
+        ctx.save();
+        ctx.translate(10, 60); 
+        ctx.rotate(Math.PI / 4); 
+        ctx.fillRect(0, 0, 10, 40); 
+        ctx.restore();
+        
+    } else {
+        ctx.fillStyle = 'green'; ctx.fillRect(20, 50, 40, 15);
+    }
+    ctx.restore();
+}
+
+const backgrounds = [
+    () => {
+        ctx.fillStyle = "#64b0ff"; ctx.fillRect(0,0,800,600);
+        ctx.fillStyle = "#1d8e3e"; ctx.beginPath(); ctx.ellipse(200, 480, 300, 100, 0, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#22b14c"; ctx.fillRect(0, 460, 800, 140);
+        ctx.fillStyle = "#4a2d0d"; ctx.fillRect(600, 250, 40, 210);
+        ctx.fillStyle = "#22b14c"; ctx.beginPath(); ctx.arc(620, 230, 90, 0, Math.PI*2); ctx.fill();
+    },
+    () => {
+        ctx.fillStyle = "#9edfff"; ctx.fillRect(0,0,800,600);
+        ctx.fillStyle = "#555";
+        ctx.beginPath(); ctx.moveTo(0, 400); ctx.lineTo(200, 200); ctx.lineTo(400, 400); ctx.lineTo(800, 350); ctx.lineTo(800, 600); ctx.lineTo(0, 600); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#22b14c"; ctx.fillRect(0, 500, 800, 100);
+    },
+    () => {
+        ctx.fillStyle = "#ffcc66"; ctx.fillRect(0,0,800,600);
+        ctx.fillStyle = "#e6b800"; ctx.beginPath(); ctx.arc(400, 650, 300, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#cc9900"; ctx.fillRect(0, 550, 800, 50);
+    },
+     () => {
+        ctx.fillStyle = "#ccccff"; ctx.fillRect(0,0,800,600);
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(400, 600, 350, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#aaa"; ctx.fillRect(600, 300, 20, 150);
+    }
+];
+
+function drawEnv() {
+    const backgroundIndex = Math.floor((level - 1) / 3) % backgrounds.length;
+    backgrounds[backgroundIndex]();
+    
+    dayCycle = (dayCycle + 0.1) % 100;
+    let nightAlpha = Math.sin(dayCycle * Math.PI / 100);
+    ctx.fillStyle = `rgba(0, 0, 50, ${nightAlpha * 0.7})`;
+    ctx.fillRect(0, 0, 800, 600);
+
+
+    if (isShieldActive) {
+        ctx.fillStyle = 'rgba(0, 255, 255, 0.3)';
+        ctx.fillRect(0, 0, 800, 600);
+    }
+}
+
+function updateUI() {
+    document.getElementById('score').innerText = score;
+    document.getElementById('ammo').innerText = ammo;
+    document.getElementById('lvl').innerText = level;
+    document.getElementById('slow-mo-count').innerText = slowMoCount;
+    document.getElementById('slow-mo-btn').disabled = slowMoCount === 0;
+
+    if (score > highScore) {
+        highScore = score;
+        localStorage.setItem('duckHuntHighScore', highScore);
+        document.getElementById('high-score-value').innerText = highScore;
+    }
+}
+
+function loop() {
+    requestAnimationFrame(loop); // Гарантируем, что цикл всегда вызывается
+    
+    if(state === 'menu' || state === 'shop') return; // Обновления происходят только в игровых состояниях
+
+    drawEnv();
+    
+    if(state === 'play') {
+        ducks.forEach(d => { d.update(); d.draw(); });
+        powerUps.forEach((p, index) => {
+            p.update();
+            p.draw();
+            if (p.y > 600) powerUps.splice(index, 1);
+        });
+    } else if (state === 'bonus') {
+        targets.forEach(t => t.draw());
+        ctx.fillStyle = '#fff';
+        ctx.fillText(i18n[lang].bonusRound, 250, 50);
+    }
+    
+    drawDog();
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+        particles[i].update();
+        particles[i].draw();
+        if (particles[i].life <= 0) {
+            particles.splice(i, 1);
+        }
+    }
+}
+
+window.addEventListener('keydown', (e) => { if(e.code === 'KeyS') activateSlowMo(); });
+updateStrings();
+updateUI();
+</script>
+</body>
+</html>
+
